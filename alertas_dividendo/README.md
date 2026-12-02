@@ -136,6 +136,12 @@ porque a troca da máquina apaga pasta que começa com ponto. Se
 `python3 -m venv` ou o `pip install` falhar, a falha vai para `cron.log` e o
 script sai com erro, sem chamar o Python.
 
+Se `token.env` ou `chat_id.env` não existir ou não for legível, o `run.sh`
+grava em `cron.log` uma linha com data e hora e o caminho do arquivo e sai
+com erro, sem chamar o Python. Depois do source, a mesma saída acontece se
+`TELEGRAM_BOT_TOKEN` ou `TELEGRAM_CHAT_ID` estiver vazio. Essa linha não leva
+o conteúdo do arquivo nem o token.
+
 Na troca da máquina, a partir da pasta `alertas_dividendo` do checkout:
 
 ```bash

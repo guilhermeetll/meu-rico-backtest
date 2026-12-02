@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import subprocess
 import textwrap
 import time
@@ -238,6 +239,33 @@ def _marker_lines(marker):
     return marker.read_text(encoding="utf-8").splitlines()
 
 
+def _assert_aborted_without_python(base, marker, result):
+    assert result.returncode != 0
+    assert result.stdout == "", result.stdout
+    assert result.stderr == "", result.stderr
+    log = (base / "cron.log").read_text(encoding="utf-8")
+    for secret in ("token-de-teste", "chat-de-teste"):
+        assert secret not in log
+        assert secret not in result.stdout
+        assert secret not in result.stderr
+    assert not (base / "venv-alertas").exists()
+    assert _marker_lines(marker) == []
+    return log
+
+
+def _run_checked(base, marker):
+    env = _run_env(base, marker)
+    env.pop("TELEGRAM_BOT_TOKEN", None)
+    env.pop("TELEGRAM_CHAT_ID", None)
+    return subprocess.run(
+        ["bash", str(RUN), "run"],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
 def test_run_rebuilds_missing_venv_once_and_exports_the_box_env(tmp_path):
     base = _prepare_base(tmp_path)
     marker = tmp_path / "marker"
@@ -313,6 +341,79 @@ def test_missing_app_dir_exits_nonzero(tmp_path):
     log = (base / "cron.log").read_text(encoding="utf-8")
     assert "pasta do app ausente" in log
     assert not any(line.startswith("python ") for line in _marker_lines(marker))
+
+
+def test_missing_token_env_is_logged_and_skips_python(tmp_path):
+    base = _prepare_base(tmp_path)
+    (base / "token.env").unlink()
+    marker = tmp_path / "marker"
+    _fake_python(tmp_path / "bin", marker)
+    result = _run_checked(base, marker)
+    log = _assert_aborted_without_python(base, marker, result)
+    assert re.fullmatch(
+        r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} arquivo ausente ou ilegível: "
+        + re.escape(str(base / "token.env"))
+        + r"; abortando sem rodar o python\n",
+        log,
+    )
+
+
+def test_missing_chat_id_env_is_logged_and_skips_python(tmp_path):
+    base = _prepare_base(tmp_path)
+    (base / "chat_id.env").unlink()
+    marker = tmp_path / "marker"
+    _fake_python(tmp_path / "bin", marker)
+    result = _run_checked(base, marker)
+    log = _assert_aborted_without_python(base, marker, result)
+    assert re.fullmatch(
+        r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} arquivo ausente ou ilegível: "
+        + re.escape(str(base / "chat_id.env"))
+        + r"; abortando sem rodar o python\n",
+        log,
+    )
+
+
+def test_unreadable_token_env_is_logged_and_skips_python(tmp_path):
+    base = _prepare_base(tmp_path)
+    (base / "token.env").chmod(0)
+    marker = tmp_path / "marker"
+    _fake_python(tmp_path / "bin", marker)
+    result = _run_checked(base, marker)
+    log = _assert_aborted_without_python(base, marker, result)
+    assert re.fullmatch(
+        r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} arquivo ausente ou ilegível: "
+        + re.escape(str(base / "token.env"))
+        + r"; abortando sem rodar o python\n",
+        log,
+    )
+
+
+def test_empty_telegram_variable_is_logged_and_skips_python(tmp_path):
+    base = _prepare_base(tmp_path)
+    marker = tmp_path / "marker"
+    _fake_python(tmp_path / "bin", marker)
+    cases = (
+        ("TELEGRAM_BOT_TOKEN=\n", "TELEGRAM_CHAT_ID=chat-de-teste\n", "TELEGRAM_BOT_TOKEN"),
+        ("TELEGRAM_BOT_TOKEN=token-de-teste\n", "TELEGRAM_CHAT_ID=\n", "TELEGRAM_CHAT_ID"),
+        ("TELEGRAM_BOT_TOKEN=   \n", "TELEGRAM_CHAT_ID=chat-de-teste\n", "TELEGRAM_BOT_TOKEN"),
+        ("TELEGRAM_BOT_TOKEN=token-de-teste\n", "TELEGRAM_CHAT_ID=\t\n", "TELEGRAM_CHAT_ID"),
+    )
+    for token_text, chat_text, variable in cases:
+        (base / "token.env").write_text(token_text, encoding="utf-8")
+        (base / "chat_id.env").write_text(chat_text, encoding="utf-8")
+        log_path = base / "cron.log"
+        if log_path.exists():
+            log_path.unlink()
+        if marker.exists():
+            marker.unlink()
+        result = _run_checked(base, marker)
+        log = _assert_aborted_without_python(base, marker, result)
+        assert re.fullmatch(
+            r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} "
+            + re.escape(variable)
+            + r" vazio; abortando sem rodar o python\n",
+            log,
+        )
 
 
 def test_two_runs_do_not_rebuild_the_venv_at_the_same_time(tmp_path):
