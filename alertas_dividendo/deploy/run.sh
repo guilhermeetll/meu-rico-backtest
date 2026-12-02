@@ -2,14 +2,40 @@
 # uso: run.sh run|exit-reminder|entry-reminder
 # Pasta do bot: ALERTAS_BASE_DIR (padrão /workspace/alertas-dividendo).
 BASE="${ALERTAS_BASE_DIR:-/workspace/alertas-dividendo}"
+LOG="$BASE/cron.log"
+
+# Sem estes arquivos a varredura rodaria sem Telegram e o cron.log ficaria mudo.
+for env_file in "$BASE/token.env" "$BASE/chat_id.env"; do
+  if [ ! -f "$env_file" ] || [ ! -r "$env_file" ]; then
+    echo "$(TZ=America/Sao_Paulo date '+%F %T') arquivo ausente ou ilegível: $env_file; abortando sem rodar o python" >> "$LOG"
+    exit 1
+  fi
+done
+
 set -a
 . "$BASE/token.env"
 . "$BASE/chat_id.env"
 set +a
+
+# config.py faz strip: token ou chat id só com espaço também é vazio.
+_env_blank() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  [ -z "$value" ]
+}
+if _env_blank "${TELEGRAM_BOT_TOKEN-}"; then
+  echo "$(TZ=America/Sao_Paulo date '+%F %T') TELEGRAM_BOT_TOKEN vazio; abortando sem rodar o python" >> "$LOG"
+  exit 1
+fi
+if _env_blank "${TELEGRAM_CHAT_ID-}"; then
+  echo "$(TZ=America/Sao_Paulo date '+%F %T') TELEGRAM_CHAT_ID vazio; abortando sem rodar o python" >> "$LOG"
+  exit 1
+fi
+
 export ALERTAS_DATA_DIR="$BASE/data" ALERTAS_SIMULACAO=1 TZ=America/Sao_Paulo
 VENV="$BASE/venv-alertas"
 APP="$BASE/app/alertas_dividendo"
-LOG="$BASE/cron.log"
 LOCK="$BASE/.lock"
 
 # Apaga só o venv incompleto deste bot. Não mexe em outro caminho.
